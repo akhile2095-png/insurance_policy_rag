@@ -1,0 +1,13 @@
+# Docs
+docs/
+data/
+
+# Virtual environment
+.venv/
+
+# Python
+__pycache__/
+*.pyc
+
+# Secrets
+.env
