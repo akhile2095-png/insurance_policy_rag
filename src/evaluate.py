@@ -13,6 +13,7 @@ from collections import defaultdict
 import numpy as np
 
 from embeddings import QUERY_TASK, ROOT, embed_texts
+from hybrid import BM25Index, combine
 from search import Store
 
 QUESTIONS = ROOT / "data" / "eval" / "questions.jsonl"
@@ -24,7 +25,7 @@ def load_questions() -> list[dict]:
         return [json.loads(line) for line in f]
 
 
-def evaluate(store: Store, questions: list[dict]) -> list[dict]:
+def evaluate(store: Store, questions: list[dict], mode: str = "dense") -> list[dict]:
     ids = [c["chunk_id"] for c in store.chunks]
     known = set(ids)
     for q in questions:
@@ -33,7 +34,12 @@ def evaluate(store: Store, questions: list[dict]) -> list[dict]:
 
     # one batched call for all questions, then one matrix multiply for all scores
     qvecs = embed_texts([q["question"] for q in questions], QUERY_TASK)
-    scores = qvecs @ store.vectors.T
+    dense = qvecs @ store.vectors.T
+    if mode == "dense":
+        scores = dense
+    else:
+        bm25 = BM25Index(store.chunks)
+        scores = np.stack([combine(d, bm25.scores(q["question"]), mode) for d, q in zip(dense, questions)])
 
     rows = []
     for q, s in zip(questions, scores):
@@ -64,10 +70,13 @@ def print_table(title: str, m: dict) -> None:
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--label", default="baseline")
-    label = ap.parse_args().label
+    ap.add_argument("--mode", choices=["dense", "bm25", "hybrid"], default="dense")
+    ap.add_argument("--label", default=None, help="name for the results file (default: the mode)")
+    args = ap.parse_args()
+    label = args.label or args.mode
 
-    all_rows = evaluate(Store(), load_questions())
+    all_rows = evaluate(Store(), load_questions(), args.mode)
+    print(f"mode: {args.mode}")
     # questions with no answer in the documents have no gold chunk: they are left out of the metrics
     rows = [r for r in all_rows if r["gold"]]
     nogold = [r for r in all_rows if not r["gold"]]
